@@ -2,6 +2,10 @@
 
 Local-first, offline-capable hackathon photography booth. Shoot RAW, apply the Develop preset in Lightroom Classic, export JPEGs, and let P-Booth generate clean photographs, social posters and optional Hacker Team IDs. One persistent QR gallery per team. No hosted database or cloud account needed for local mode. Optional internet delivery uses a separate gallery-only server and an externally configured HTTPS tunnel.
 
+## Coding agent handoff
+
+**Starting with an AI coding agent?** Read [AGENTS.md](AGENTS.md) first. It contains the complete project context, architecture, constraints, tested baseline, prioritised next work and acceptance criteria. The repository link plus "start work" is enough.
+
 ## Quick start (after exams)
 
 **Requirements:** Windows 10/11 or Linux/macOS, Python 3.11+ (3.12 recommended), Git, a Wi-Fi network or laptop/mobile hotspot. Lightroom Classic and Canon camera are only necessary for real captures; the demo works without either.
