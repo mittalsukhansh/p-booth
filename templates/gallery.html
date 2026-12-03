@@ -1,0 +1,7 @@
+{% extends "base.html" %}{% block title %}{{ team.name }} / P-Booth{% endblock %}
+{% block body %}
+<header><span class="eyebrow">{{ event }} / {{ team.id }}</span><h1>{{ team.name }}</h1><p>Save your memories, share your team.</p><a class="button primary" href="{{ url_for('all_zip',token=team.token) }}">Download all (ZIP)</a></header>
+{% for shot in shots %}<section class="panel"><span class="eyebrow">PHOTO {{ loop.index }} / {{ shot.label }}</span><div class="photos">
+{% for kind in shot.kinds %}<article><img loading="lazy" src="{{ url_for('photo',token=team.token,shot=shot.id,kind=kind) }}" alt="{{ kind }}"><h3>{{ {'clean.jpg':'Clean original','social.jpg':'Social edition','hacker-id.jpg':'Hacker Team ID'}[kind] }}</h3><a class="button" href="{{ url_for('photo',token=team.token,shot=shot.id,kind=kind,download=1) }}">Download</a></article>{% endfor %}
+</div></section>{% endfor %}<p class="hint">Save photos before leaving the booth network. Keep this link private.</p>
+{% endblock %}

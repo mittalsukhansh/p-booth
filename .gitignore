@@ -1,0 +1,14 @@
+.venv/
+venv/
+__pycache__/
+.pytest_cache/
+*.py[cod]
+config.toml
+data/
+incoming/
+*.sqlite*
+.env
+.DS_Store
+assets/sponsors/*
+!assets/sponsors/README.md
+assets/event-logo.png

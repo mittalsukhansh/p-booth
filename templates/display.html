@@ -1,0 +1,17 @@
+{% extends "base.html" %}{% block title %}P-Booth QR Display{% endblock %}{% block body %}
+<header class="center"><span class="eyebrow">{{ event }}</span><h1>PHOTO DROP</h1></header>
+<section class="panel center"><div id="waiting"><h2>Ready for the next team</h2><p>Your QR will appear here when photos are ready.</p></div>
+<div id="ready" hidden><h2 id="team"></h2><img id="preview" class="preview" alt="Latest team photograph"><img id="qr" class="qr" alt="Scan to download the team gallery"><h2>Scan to download</h2><p id="count"></p><p>Join the booth Wi-Fi first.</p></div><p id="connection" class="hint"></p></section>
+<script>
+let previous='';
+async function tick(){
+ try{const s=await fetch({{ url_for('display_status',key=key)|tojson }},{cache:'no-store'}).then(r=>r.json());
+ document.getElementById('connection').textContent='';
+ document.getElementById('ready').hidden=!s.team;document.getElementById('waiting').hidden=!!s.team;
+ if(s.team){document.getElementById('team').textContent=s.team;document.getElementById('count').textContent=s.count+' team photos ready';
+ const token=s.qr+'|'+s.preview;if(previous!==token){document.getElementById('qr').src=s.qr;document.getElementById('preview').src=s.preview;previous=token;}}
+ else{previous='';}
+ }catch(e){document.getElementById('connection').textContent='Reconnecting…';document.getElementById('ready').hidden=true;document.getElementById('waiting').hidden=false;previous='';}
+ finally{setTimeout(tick,1000);}
+}tick();
+</script>{% endblock %}

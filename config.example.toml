@@ -1,0 +1,12 @@
+# Paths are relative to this config file, or absolute.
+# On Windows, use forward slashes in absolute paths.
+inbox = "incoming"
+data = "data"
+assets = "assets"
+event_name = "HACKATHON"
+event_tagline = "BUILD. BREAK. REPEAT."
+# LAN IP of the LAPTOP, not the phone. Set this before sharing QR codes.
+public_url = "http://127.0.0.1:8000"
+port = 8000
+poll_seconds = 1.0
+stable_seconds = 2.0

@@ -1,0 +1,38 @@
+{% extends "base.html" %}{% block title %}P-Booth Operator{% endblock %}
+{% block body %}
+<header><span class="eyebrow">OPERATOR CONSOLE</span><h1>{{ cfg.event_name }} <span> / P-Booth</span></h1><p>Camera → Lightroom → local gallery</p></header>
+{% if error %}<p class="alert">{{ error }}</p>{% endif %}
+<section class="grid">
+<div class="panel"><h2>Session</h2>
+{% if state.active %}
+<p class="eyebrow">{{ state.active.team }} / {{ state.active.label }}</p><h2>{{ state.active.name }}</h2>
+<p class="big" id="progress">{{ state.active.count }} / {{ state.active.expected }}</p>
+<p>Export exactly this many approved JPEGs. Wait for completion before changing teams.</p>
+<form method="post" action="/action"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="cmd" value="count"><label>Adjust expected photos<input name="expected" type="number" min="1" max="20" value="{{ state.active.expected }}" required></label><button>Update count</button></form>
+<form method="post" action="/action"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="primary" name="cmd" value="finish" id="finish" {% if state.active.count != state.active.expected or state.pending %}disabled{% endif %}>Finish & show QR</button></form>
+{% else %}
+<form method="post" action="/action">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="cmd" value="start">
+<label>Team ID<input name="team" required placeholder="TEAM-001" maxlength="40" pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,39}"></label>
+<label>Team name (blank to reopen existing)<input name="name" maxlength="80" placeholder="Segfault"></label>
+<label>Session<select name="label"><option value="main">Main</option><option value="before">Before</option><option value="after">After</option></select></label>
+<label>Expected JPEGs<input name="expected" type="number" min="1" max="20" value="2" required></label>
+<label class="check"><input type="checkbox" name="card" value="yes" checked> Generate Hacker Team ID from first photo</label>
+<button class="primary" id="start" {% if state.pending %}disabled{% endif %}>Start session</button>
+</form>
+{% endif %}
+</div>
+<div class="panel"><h2>Connection</h2><p>Inbox: <code>{{ cfg.inbox }}</code></p><p>Waiting files: <strong id="pending">{{ state.pending }}</strong></p><p id="import-error" class="alert" {% if not state.error %}hidden{% endif %}>{{ state.error }}</p><h3>Spare phone display</h3><p>Connect the phone to your booth Wi-Fi and open this private URL. Do not share the display URL with attendees.</p><a href="{{ display_url }}" target="_blank" rel="noreferrer">{{ display_url }}</a><p class="hint">Participant QR codes appear after Finish. The laptop must stay online on the LAN.</p></div>
+</section>
+<section class="panel"><h2>Team galleries</h2><div class="teams">{% for team in state.teams %}<div><strong>{{ team.name }}</strong><small>{{ team.id }} · {{ team.count }} shots</small>{% if team.count %}<a href="{{ url_for('gallery',token=team.token) }}">Gallery</a> · <a href="{{ url_for('qr',token=team.token) }}">QR</a>{% endif %}</div>{% else %}<p>No teams yet.</p>{% endfor %}</div></section>
+<script>
+async function tick(){
+ try{const s=await fetch('/status',{cache:'no-store'}).then(r=>r.json());
+ document.getElementById('pending').textContent=s.pending;
+ const err=document.getElementById('import-error');err.textContent=s.error;err.hidden=!s.error;
+ const p=document.getElementById('progress');if(p&&s.active){p.textContent=s.active.count+' / '+s.active.expected;document.getElementById('finish').disabled=s.active.count!==s.active.expected||s.pending>0;}
+ const start=document.getElementById('start');if(start)start.disabled=s.pending>0;
+ }catch(e){} finally{setTimeout(tick,1000);}
+}tick();
+</script>
+{% endblock %}
