@@ -64,6 +64,35 @@ The synthetic demo does not touch Lightroom or any real photos.
 6. Connect a participant phone to the same Wi-Fi. Scan the team QR. Verify both image download and ZIP. The QR contains a link, not the actual photos; HTTP transfers the files across Wi-Fi from the laptop. Some phones abandon networks without internet: choose "stay connected" or temporarily disable mobile data if needed.
 7. Participants must save the images before disconnecting; no downloads are available away from the booth. A QR remains valid while the laptop uses the same URL/data and is running. If the IP changes, regenerate QRs.
 
+## Spare phone display: Wi-Fi or USB (Android)
+
+The same display page auto-refreshes every second, so no phone app or screen mirroring is needed. Keep the display phone awake and use a stand. Assume the server listens on port 8000.
+
+### Wireless
+
+Join the booth Wi-Fi with the spare phone and open the private display URL in the operator console, for example `http://192.168.137.1:8000/display/ACTUAL_TOKEN`. No USB debugging required; a charger can keep the phone powered.
+
+### Wired Android display (ADB reverse)
+
+1. Install [Android SDK Platform Tools](https://developer.android.com/tools/releases/platform-tools) on the laptop. Enable Developer options and USB debugging on your own spare Android phone.
+2. Connect a **data-capable** USB cable, unlock the phone and approve debugging for your trusted laptop.
+3. In PowerShell, from the platform-tools directory (or use adb from PATH), run:
+
+   ```powershell
+   .\adb.exe devices
+   .\adb.exe -d reverse tcp:8000 tcp:8000
+   .\adb.exe -d reverse --list
+   ```
+
+   The device must show as authorized (device), not unauthorized. Replace the ports if you changed the server port.
+4. Copy the display URL from the laptop operator console and change **only its host** to `127.0.0.1`. Open it in the Android phone's browser: `http://127.0.0.1:8000/display/ACTUAL_TOKEN`. Keep the exact real token.
+5. Start and finish a synthetic test team. The QR and preview should update over USB, even if Wi-Fi is turned off on the display phone. If the cable disconnects, reconnect and repeat the reverse command as needed; use the Wi-Fi display URL as fallback.
+6. After the event, run `adb -d reverse --remove tcp:8000` and disable USB debugging.
+
+**Important:** the team QR always encodes the laptop's reachable Wi-Fi IP from `public_url`, never the phone's loopback address. Even when the display phone uses USB, participants must join the booth Wi-Fi for downloads. The Android reverse tunnel also exposes the loopback operator server to that trusted display phone, so do not grant ADB access to attendees' devices or share the operator/display URL. If the desk phone is an iPhone, use the wireless method (a USB power cable can keep it charged).
+
+ADB reverse is documented by [Android Developers](https://developer.android.com/develop/ui/views/layout/webapps/access-local-server). Physical connectivity and old-phone browser compatibility still need a rehearsal.
+
 ## Connect Lightroom Classic later
 
 See [LIGHTROOM.md](LIGHTROOM.md) for the precise manual and automatic-export routes. All camera and Lightroom setup is intentionally left for the operator. P-Booth never reads the RAW catalog or attempts to control Lightroom.
