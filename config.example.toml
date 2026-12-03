@@ -10,3 +10,9 @@ public_url = "http://127.0.0.1:8000"
 port = 8000
 poll_seconds = 1.0
 stable_seconds = 2.0
+# Optional HTTPS gallery origin (public_url) and independent local display origin.
+display_url = ""
+# Gallery-only loopback listener (tunnel this port, never the operator port).
+gallery_port = 8001
+backup = "backup"
+backup_interval = 30

@@ -12,3 +12,5 @@ incoming/
 assets/sponsors/*
 !assets/sponsors/README.md
 assets/event-logo.png
+
+backup/

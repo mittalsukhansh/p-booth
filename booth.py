@@ -1,4 +1,5 @@
 """Local booth: durable sessions, safe galleries and a polling JPEG importer."""
+import csv
 import hashlib
 import io
 import ipaddress
@@ -23,7 +24,7 @@ from branding import render
 ROOT = Path(__file__).resolve().parent
 LOG = logging.getLogger(__name__)
 TEAM_RE = re.compile(r"[A-Z0-9][A-Z0-9_-]{0,39}")
-KINDS = ("clean.jpg", "social.jpg", "hacker-id.jpg")
+KINDS = ("clean.jpg", "social.jpg", "story.jpg", "hacker-id.jpg")
 
 
 def config(path=ROOT / "config.toml"):
@@ -31,13 +32,25 @@ def config(path=ROOT / "config.toml"):
     defaults = tomllib.loads((ROOT / "config.example.toml").read_text(encoding="utf-8"))
     if path.exists():
         defaults.update(tomllib.loads(path.read_text(encoding="utf-8")))
-    for key in ("inbox", "data", "assets"):
+    for key in ("inbox", "data", "assets", "backup"):
         defaults[key] = (path.parent / defaults[key]).resolve()
-    url = urlsplit(defaults["public_url"])
-    if url.scheme != "http" or not url.hostname or url.path not in ("", "/") or url.query or url.fragment or url.username:
-        raise ValueError("public_url must be http://LAPTOP-IP:PORT, no path or credentials")
-    if url.port != defaults["port"]:
-        raise ValueError("public_url port must match port")
+    for key in ("public_url", "display_url"):
+        if not defaults[key]:
+            defaults[key] = defaults["public_url"] if defaults["public_url"].startswith("http://") else f"http://127.0.0.1:{defaults['port']}"
+        url = urlsplit(defaults[key])
+        if url.scheme not in ("http", "https") or not url.hostname or url.path not in ("", "/") or url.query or url.fragment or url.username:
+            raise ValueError(f"{key} must be an HTTP(S) origin")
+        if key == "display_url" and (url.scheme != "http" or url.port != defaults["port"]):
+            raise ValueError("display_url must be the local HTTP origin on port")
+        defaults[key] = defaults[key].rstrip("/")
+    if defaults["gallery_port"] == defaults["port"]:
+        raise ValueError("gallery_port must differ from port")
+    if defaults["backup_interval"] <= 0:
+        raise ValueError("backup_interval must be positive")
+    for key in ("data", "inbox", "assets"):
+        b, d = defaults["backup"], defaults[key]
+        if b == d or b in d.parents or d in b.parents:
+            raise ValueError("Backup must be separate from data, inbox and assets")
     if defaults["poll_seconds"] <= 0 or defaults["stable_seconds"] < 0:
         raise ValueError("Invalid polling settings")
     if any(defaults["inbox"] == defaults[k] or defaults["inbox"] in defaults[k].parents
@@ -56,6 +69,7 @@ class Booth:
         self.lock = threading.RLock()
         self.seen = {}
         self.error = ""
+        self.backup_status = "Waiting for first backup"
         with self.db() as db:
             db.executescript("""
             CREATE TABLE IF NOT EXISTS teams (
@@ -93,6 +107,73 @@ class Booth:
         return db.execute("""SELECT s.*,t.name,t.token,
             (SELECT count(*) FROM shots WHERE session=s.id) AS count
             FROM sessions s JOIN teams t ON t.id=s.team WHERE state='active'""").fetchone()
+
+    def import_teams(self, text):
+        reader = csv.DictReader(io.StringIO(text))
+        if not reader.fieldnames or not {"team_id", "team_name"}.issubset(reader.fieldnames):
+            raise ValueError("CSV needs team_id,team_name columns")
+        rows = {}
+        for line, row in enumerate(reader, 2):
+            team = (row.get("team_id") or "").strip().upper()
+            name = (row.get("team_name") or "").strip()
+            if not TEAM_RE.fullmatch(team) or not name or len(name) > 80:
+                raise ValueError(f"Invalid team on CSV row {line}")
+            if team in rows and rows[team] != name:
+                raise ValueError(f"Conflicting names for {team}")
+            rows[team] = name
+            if len(rows) > 5000:
+                raise ValueError("Maximum 5000 teams per import")
+        with self.lock, self.db() as db:
+            added = 0
+            for team, name in rows.items():
+                existing = db.execute("SELECT name FROM teams WHERE id=?", (team,)).fetchone()
+                if existing and existing["name"] != name:
+                    raise ValueError(f"Conflicting existing team {team}; import rolled back")
+                if not existing:
+                    db.execute("INSERT INTO teams VALUES (?,?,?)", (team, name, secrets.token_urlsafe(24)))
+                    added += 1
+            return added
+
+    def lookup(self, payload):
+        payload = payload.strip().upper().removeprefix("PBOOTH:")
+        if not TEAM_RE.fullmatch(payload):
+            return None
+        with self.db() as db:
+            row = db.execute("SELECT id,name FROM teams WHERE id=?", (payload,)).fetchone()
+            return dict(row) if row else None
+
+    def backup(self):
+        """Incremental immutable photo copies + atomic SQLite snapshot."""
+        with self.lock:
+            target = self.cfg["backup"]
+            try:
+                target.mkdir(parents=True, exist_ok=True)
+                for category in ("photos", "exports", "duplicates"):
+                    source = self.data / category
+                    if not source.exists():
+                        continue
+                    for path in source.rglob("*"):
+                        if not path.is_file() or path.is_symlink():
+                            continue
+                        dest = target / category / path.relative_to(source)
+                        if dest.exists() and dest.stat().st_size == path.stat().st_size:
+                            continue
+                        dest.parent.mkdir(parents=True, exist_ok=True)
+                        tmp = dest.with_suffix(dest.suffix + ".tmp")
+                        shutil.copy2(path, tmp)
+                        tmp.replace(dest)
+                tmpdb = target / "booth.sqlite3.tmp"
+                with self.db() as src:
+                    dst = sqlite3.connect(tmpdb)
+                    try:
+                        src.backup(dst)
+                    finally:
+                        dst.close()
+                tmpdb.replace(target / "booth.sqlite3")
+                self.backup_status = "Last backup: " + time.strftime("%Y-%m-%d %H:%M:%S")
+            except Exception as exc:
+                self.backup_status = "Backup failed: " + str(exc)
+                LOG.warning("%s", self.backup_status)
 
     def start(self, team, name, label, expected, card):
         team = team.strip().upper()
@@ -134,7 +215,7 @@ class Booth:
             (SELECT count(*) FROM shots sh JOIN sessions s ON s.id=sh.session
              WHERE s.team=t.id AND s.state='finished') AS count FROM teams t ORDER BY t.id""").fetchall()
             return {"active": dict(active) if active else None, "pending": len(self.pending()),
-                    "error": self.error, "teams": [dict(t) for t in teams]}
+                    "error": self.error, "backup": self.backup_status, "teams": [dict(t) for t in teams]}
 
     def scan(self):
         """Wait for stable file size/mtime; only process newly exported JPEGs in an active session."""
@@ -215,10 +296,16 @@ class Booth:
             return dict(row) if row else None
 
 
-def create_app(booth):
+def create_app(booth, gallery_only=False):
     app = Flask(__name__)
     csrf = secrets.token_urlsafe(32)
-    app.config["MAX_CONTENT_LENGTH"] = 8192
+    app.config["MAX_CONTENT_LENGTH"] = 2 * 1024 * 1024
+
+    @app.before_request
+    def restrict_public_server():
+        if gallery_only and (request.method not in ("GET", "HEAD") or request.endpoint not in
+                             {"gallery", "photo", "qr", "all_zip", "static"}):
+            abort(404)
 
     def local_only():
         try:
@@ -253,8 +340,8 @@ def create_app(booth):
     def admin():
         local_only()
         return render_template("admin.html", state=booth.snapshot(), csrf=csrf,
-                               display_url=booth.cfg["public_url"] + "/display/" + booth.display_token,
-                               error=request.args.get("error", ""), cfg=booth.cfg)
+                               display_url=booth.cfg["display_url"] + "/display/" + booth.display_token,
+                               error=request.args.get("error", ""), message=request.args.get("message", ""), cfg=booth.cfg)
 
     @app.get("/status")
     def status():
@@ -282,10 +369,51 @@ def create_app(booth):
             return redirect(url_for("admin", error=str(exc)))
         return redirect(url_for("admin"))
 
+    @app.post("/registrations")
+    def registrations():
+        local_only()
+        if not secrets.compare_digest(request.form.get("csrf", ""), csrf):
+            abort(403)
+        try:
+            upload = request.files.get("csv")
+            if not upload:
+                raise ValueError("Choose a CSV file")
+            added = booth.import_teams(upload.read().decode("utf-8-sig"))
+            return redirect(url_for("admin", message=f"Imported {added} new teams"))
+        except (ValueError, UnicodeError, csv.Error) as exc:
+            return redirect(url_for("admin", error=str(exc)))
+
+    @app.get("/checkin/<team>/qr.png")
+    def checkin_qr(team):
+        local_only()
+        found = booth.lookup(team)
+        if not found:
+            abort(404)
+        buf = io.BytesIO()
+        qrcode.make("PBOOTH:" + found["id"]).save(buf, format="PNG")
+        buf.seek(0)
+        return send_file(buf, mimetype="image/png")
+
+    @app.post("/checkin")
+    def checkin():
+        local_only()
+        if not secrets.compare_digest(request.headers.get("X-CSRF", ""), csrf):
+            abort(403)
+        payload = request.form.get("payload", "")
+        frame = request.files.get("frame")
+        if frame:
+            import cv2
+            import numpy as np
+            img = cv2.imdecode(np.frombuffer(frame.read(), dtype=np.uint8), cv2.IMREAD_COLOR)
+            if img is not None:
+                payload, _, _ = cv2.QRCodeDetector().detectAndDecode(img)
+        row = booth.lookup(payload)
+        return jsonify(team=row, error="" if row else "No matching registration")
+
     @app.get("/display/<key>")
     def display(key):
         valid_display(key)
-        return render_template("display.html", key=key, event=booth.cfg["event_name"])
+        return render_template("display.html", key=key, event=booth.cfg["event_name"], online=booth.cfg["public_url"].startswith("https://"))
 
     @app.get("/display/<key>/status")
     def display_status(key):
@@ -312,7 +440,7 @@ def create_app(booth):
     @app.get("/g/<token>")
     def gallery(token):
         team, shots = get_gallery(token)
-        return render_template("gallery.html", team=team, shots=shots, event=booth.cfg["event_name"])
+        return render_template("gallery.html", team=team, shots=shots, event=booth.cfg["event_name"], online=booth.cfg["public_url"].startswith("https://"))
 
     @app.get("/g/<token>/<shot>/<kind>")
     def photo(token, shot, kind):

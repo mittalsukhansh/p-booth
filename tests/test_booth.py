@@ -31,7 +31,7 @@ def test_session_delivery_reopen(booth):
     assert c.get(f"/g/{token}").status_code == 200
     assert c.get(f"/g/{token}/qr.png").data.startswith(b"\x89PNG")
     files = zipfile.ZipFile(io.BytesIO(c.get(f"/g/{token}/all.zip").data)).namelist()
-    assert len(files) == 5
+    assert len(files) == 7
     assert c.get(f"/display/{booth.display_token}/status").json["count"] == 2
     booth.start("a-01", "", "after", 1, False)
     jpg(booth, "after.jpg", "green")
@@ -99,3 +99,44 @@ def test_stability(booth):
     booth.cfg["stable_seconds"] = 0
     booth.scan()
     assert booth.snapshot()["active"]["count"] == 1
+
+
+def test_csv_qr_story_backup_and_public_isolation(booth):
+    assert booth.import_teams("team_id,team_name\nTEAM-001,Segfault\nTEAM-002,Other\n") == 2
+    assert booth.import_teams("team_id,team_name\nTEAM-001,Segfault\n") == 0
+    with pytest.raises(ValueError):
+        booth.import_teams("team_id,team_name\nTEAM-003,New\nTEAM-001,Conflict\n")
+    assert booth.lookup("TEAM-003") is None
+    assert booth.lookup("PBOOTH:TEAM-001")["name"] == "Segfault"
+    operator = create_app(booth).test_client()
+    assert operator.get("/checkin/TEAM-001/qr.png").data.startswith(b"\x89PNG")
+    booth.start("TEAM-001","","main",1,True)
+    jpg(booth)
+    booth.scan()
+    booth.finish()
+    token = booth.snapshot()["teams"][0]["token"]
+    shot = booth.gallery(token)[1][0]["id"]
+    story = booth.data / "photos" / "TEAM-001" / shot / "story.jpg"
+    with Image.open(story) as im:
+        assert im.size == (1080,1920)
+    booth.backup()
+    assert (booth.cfg["backup"] / "booth.sqlite3").exists()
+    assert (booth.cfg["backup"] / story.relative_to(booth.data)).read_bytes() == story.read_bytes()
+    import sqlite3
+    with sqlite3.connect(booth.cfg["backup"] / "booth.sqlite3") as db:
+        assert db.execute("SELECT count(*) FROM shots").fetchone()[0] == 1
+    public = create_app(booth, gallery_only=True).test_client()
+    assert public.get("/").status_code == 404
+    assert public.get("/status").status_code == 404
+    assert public.get("/display/"+booth.display_token).status_code == 404
+    assert public.post("/registrations").status_code == 404
+    assert public.get(f"/g/{token}").status_code == 200
+    assert public.get(f"/g/{token}/{shot}/story.jpg").status_code == 200
+
+def test_webcam_encoded_qr(booth):
+    import re
+    booth.import_teams("team_id,team_name\nTEAM-001,Segfault\n")
+    c = create_app(booth).test_client()
+    csrf = re.search(r'name="csrf" value="([^"]+)"', c.get("/").text).group(1)
+    qr = c.get("/checkin/TEAM-001/qr.png").data
+    assert c.post("/checkin", data={"frame":(io.BytesIO(qr),"qr.png")},headers={"X-CSRF":csrf}).json["team"]["id"]=="TEAM-001"

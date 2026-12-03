@@ -1,9 +1,14 @@
 {% extends "base.html" %}{% block title %}P-Booth QR Display{% endblock %}{% block body %}
-<header class="center"><span class="eyebrow">{{ event }}</span><h1>PHOTO DROP</h1></header>
+<header class="center"><span class="eyebrow">{{ event }}</span><h1>PHOTO DROP</h1><button id="fullscreen" type="button">Fullscreen / keep awake</button></header>
 <section class="panel center"><div id="waiting"><h2>Ready for the next team</h2><p>Your QR will appear here when photos are ready.</p></div>
-<div id="ready" hidden><h2 id="team"></h2><img id="preview" class="preview" alt="Latest team photograph"><img id="qr" class="qr" alt="Scan to download the team gallery"><h2>Scan to download</h2><p id="count"></p><p>Join the booth Wi-Fi first.</p></div><p id="connection" class="hint"></p></section>
+<div id="ready" hidden><h2 id="team"></h2><img id="preview" class="preview" alt="Latest team photograph"><img id="qr" class="qr" alt="Scan to download the team gallery"><h2>Scan to download</h2><p id="count"></p><p>{% if online %}Scan using any internet connection.{% else %}Join the booth Wi-Fi first.{% endif %}</p></div><p id="connection" class="hint"></p></section>
 <script>
 let previous='';
+document.getElementById('fullscreen').onclick=async function(){
+ try{const el=document.documentElement;const fn=el.requestFullscreen||el.webkitRequestFullscreen||el.msRequestFullscreen;if(fn)await fn.call(el);
+ if(navigator.wakeLock)await navigator.wakeLock.request('screen');}
+ catch(e){} document.body.classList.add('kiosk');
+};
 async function tick(){
  try{const s=await fetch({{ url_for('display_status',key=key)|tojson }},{cache:'no-store'}).then(r=>r.json());
  document.getElementById('connection').textContent='';

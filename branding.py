@@ -68,6 +68,19 @@ def render(source: Path, destination: Path, name: str, team: str, label: str,
     fit_text(draw, f"{team}  /  {label.upper()}", (50, 1140), 980, 26, ACCENT)
     logos(canvas, assets, (50, 1220, 980, 90))
     canvas.save(destination / "social.jpg", quality=92, subsampling=0)
+    # Landscape photographs stay intact, with typography and sponsor strip
+    # occupying the unused vertical space instead of cropping the team.
+    story = Image.new("RGB", (1080, 1920), BG)
+    draw = ImageDraw.Draw(story)
+    draw.rectangle((0, 0, 1080, 18), fill=ACCENT)
+    fit_text(draw, event.upper(), (60, 280), 960, 64, ACCENT)
+    fit_text(draw, tagline, (60, 365), 960, 30)
+    draw.rectangle((40, 540, 1040, 1280), fill="#253243")
+    place(story, photo, (40, 540, 1000, 740))
+    fit_text(draw, name, (60, 1330), 960, 64)
+    fit_text(draw, f"{team} / {label.upper()}", (60, 1435), 960, 30, ACCENT)
+    logos(story, assets, (60, 1530, 960, 110))
+    story.save(destination / "story.jpg", quality=92, subsampling=0)
     if make_card:
         card = Image.new("RGB", (1600, 1000), BG)
         draw = ImageDraw.Draw(card)

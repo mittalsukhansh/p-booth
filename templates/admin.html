@@ -1,7 +1,7 @@
 {% extends "base.html" %}{% block title %}P-Booth Operator{% endblock %}
 {% block body %}
 <header><span class="eyebrow">OPERATOR CONSOLE</span><h1>{{ cfg.event_name }} <span> / P-Booth</span></h1><p>Camera → Lightroom → local gallery</p></header>
-{% if error %}<p class="alert">{{ error }}</p>{% endif %}
+{% if error %}<p class="alert">{{ error }}</p>{% endif %}{% if message %}<p class="hint">{{ message }}</p>{% endif %}
 <section class="grid">
 <div class="panel"><h2>Session</h2>
 {% if state.active %}
@@ -13,8 +13,12 @@
 {% else %}
 <form method="post" action="/action">
 <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="cmd" value="start">
-<label>Team ID<input name="team" required placeholder="TEAM-001" maxlength="40" pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,39}"></label>
-<label>Team name (blank to reopen existing)<input name="name" maxlength="80" placeholder="Segfault"></label>
+<label>Scan registration / select team<input id="checkin" placeholder="PBOOTH:TEAM-001 or team ID" autocomplete="off"></label>
+<button type="button" id="lookup">Find team</button> <button type="button" id="camera">Scan with webcam</button>
+<video id="scanner" playsinline muted hidden style="width:100%;max-height:240px"></video><p id="scan-status" class="hint"></p>
+<label>Team ID<input id="team-id" name="team" required placeholder="TEAM-001" maxlength="40" pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,39}" list="registered"></label>
+<datalist id="registered">{% for team in state.teams %}<option value="{{ team.id }}">{{ team.name }}</option>{% endfor %}</datalist>
+<label>Team name (blank to reopen existing)<input id="team-name" name="name" maxlength="80" placeholder="Segfault"></label>
 <label>Session<select name="label"><option value="main">Main</option><option value="before">Before</option><option value="after">After</option></select></label>
 <label>Expected JPEGs<input name="expected" type="number" min="1" max="20" value="2" required></label>
 <label class="check"><input type="checkbox" name="card" value="yes" checked> Generate Hacker Team ID from first photo</label>
@@ -22,17 +26,47 @@
 </form>
 {% endif %}
 </div>
-<div class="panel"><h2>Connection</h2><p>Inbox: <code>{{ cfg.inbox }}</code></p><p>Waiting files: <strong id="pending">{{ state.pending }}</strong></p><p id="import-error" class="alert" {% if not state.error %}hidden{% endif %}>{{ state.error }}</p><h3>Spare phone display</h3><p>Connect the phone to your booth Wi-Fi and open this private URL. Do not share the display URL with attendees.</p><a href="{{ display_url }}" target="_blank" rel="noreferrer">{{ display_url }}</a><p class="hint">Participant QR codes appear after Finish. The laptop must stay online on the LAN.</p></div>
+<div class="panel"><h2>Connection</h2><p>Inbox: <code>{{ cfg.inbox }}</code></p><p>Waiting files: <strong id="pending">{{ state.pending }}</strong></p><p id="import-error" class="alert" {% if not state.error %}hidden{% endif %}>{{ state.error }}</p><h3>Spare phone display</h3><p>Connect the phone to your booth Wi-Fi and open this private URL. Do not share the display URL with attendees.</p><a href="{{ display_url }}" target="_blank" rel="noreferrer">{{ display_url }}</a><p>USB display: <code>http://127.0.0.1:{{ cfg.port }}/display/{{ display_url.split('/')[-1] }}</code></p>
+<p class="hint">Gallery URL: {{ cfg.public_url }}. Participant QR codes appear after Finish.</p>
+<p id="backup">{{ state.backup }}</p><p class="hint">Backup folder: {{ cfg.backup }}</p></div>
 </section>
-<section class="panel"><h2>Team galleries</h2><div class="teams">{% for team in state.teams %}<div><strong>{{ team.name }}</strong><small>{{ team.id }} · {{ team.count }} shots</small>{% if team.count %}<a href="{{ url_for('gallery',token=team.token) }}">Gallery</a> · <a href="{{ url_for('qr',token=team.token) }}">QR</a>{% endif %}</div>{% else %}<p>No teams yet.</p>{% endfor %}</div></section>
+<section class="panel"><h2>Registrations</h2><p>Import a UTF-8 CSV with team_id,team_name. Existing identical teams are kept; conflicts reject the batch.</p>
+<form action="/registrations" method="post" enctype="multipart/form-data"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="file" name="csv" accept=".csv,text/csv" required><button>Import CSV</button></form></section>
+<section class="panel"><h2>Team galleries</h2><div class="teams">{% for team in state.teams %}<div><strong>{{ team.name }}</strong><small>{{ team.id }} · {{ team.count }} shots</small><a href="{{ url_for('checkin_qr',team=team.id) }}">Check-in QR</a> · {% if team.count %}<a href="{{ url_for('gallery',token=team.token) }}">Gallery</a> · <a href="{{ url_for('qr',token=team.token) }}">QR</a>{% endif %}</div>{% else %}<p>No teams yet.</p>{% endfor %}</div></section>
 <script>
 async function tick(){
  try{const s=await fetch('/status',{cache:'no-store'}).then(r=>r.json());
- document.getElementById('pending').textContent=s.pending;
+ document.getElementById('pending').textContent=s.pending;document.getElementById('backup').textContent=s.backup;
  const err=document.getElementById('import-error');err.textContent=s.error;err.hidden=!s.error;
  const p=document.getElementById('progress');if(p&&s.active){p.textContent=s.active.count+' / '+s.active.expected;document.getElementById('finish').disabled=s.active.count!==s.active.expected||s.pending>0;}
  const start=document.getElementById('start');if(start)start.disabled=s.pending>0;
  }catch(e){} finally{setTimeout(tick,1000);}
 }tick();
+const field=document.getElementById('checkin');
+if(field){
+ const status=document.getElementById('scan-status'),video=document.getElementById('scanner'),cam=document.getElementById('camera');
+ let stream=null, scanning=false;
+ function stop(){scanning=false;if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;}video.hidden=true;cam.textContent='Scan with webcam';}
+ async function lookup(data){
+   const r=await fetch('/checkin',{method:'POST',headers:{'X-CSRF':{{ csrf|tojson }}},body:data});
+   if(!r.ok)throw new Error('Scan failed');const s=await r.json();
+   if(s.team){document.getElementById('team-id').value=s.team.id;document.getElementById('team-name').value=s.team.name;status.textContent='Selected '+s.team.name;stop();return true;}
+   status.textContent=s.error;return false;
+ }
+ function manual(){const f=new FormData();f.append('payload',field.value);lookup(f).catch(e=>status.textContent=e.message);}
+ field.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();manual();}});
+ document.getElementById('lookup').onclick=manual;
+ cam.onclick=async()=>{
+   if(scanning){stop();return;}
+   try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'},audio:false});video.srcObject=stream;video.hidden=false;await video.play();scanning=true;cam.textContent='Stop scanner';
+     const canvas=document.createElement('canvas');
+     while(scanning){canvas.width=640;canvas.height=Math.max(1,Math.round(640*video.videoHeight/video.videoWidth));canvas.getContext('2d').drawImage(video,0,0,canvas.width,canvas.height);
+       const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',.8));if(!scanning)break;
+       const f=new FormData();f.append('frame',blob,'frame.jpg');if(await lookup(f))break;await new Promise(r=>setTimeout(r,700));}
+   }catch(e){stop();status.textContent='Camera unavailable: '+e.message+'. Enter the team ID instead.';}
+ };
+ document.getElementById('team-id').addEventListener('change',()=>{field.value=document.getElementById('team-id').value;manual();});
+ window.addEventListener('pagehide',stop);
+}
 </script>
 {% endblock %}
